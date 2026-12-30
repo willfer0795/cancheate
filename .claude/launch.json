@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "canchea", "runtimeExecutable": "node", "runtimeArgs": ["api/scripts/dev.mjs"], "port": 3000 }
+  ]
+}

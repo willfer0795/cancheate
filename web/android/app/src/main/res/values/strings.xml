@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Canchea</string>
+    <string name="title_activity_main">Canchea</string>
+    <string name="package_name">ec.canchea.app</string>
+    <string name="custom_url_scheme">ec.canchea.app</string>
+</resources>

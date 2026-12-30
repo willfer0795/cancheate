@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.angular/
+.pgdata/
+.mail/
+api/uploads/
+api/.secret
+.env
+*.log

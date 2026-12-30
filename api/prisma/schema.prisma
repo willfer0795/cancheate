@@ -1,0 +1,906 @@
+// Modelo de datos de Canchea (sección 10 del documento de proyecto).
+// Importes en Decimal, identificadores UUID y fechas en UTC.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────── Identidad y acceso ─────────────
+
+enum RoleCode {
+  SUPER_ADMIN
+  SUPPORT
+  OWNER
+  MANAGER
+  STAFF
+  CUSTOMER
+}
+
+model Role {
+  code        RoleCode         @id
+  name        String
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  code  String           @id
+  name  String
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleCode       RoleCode
+  permissionCode String
+  role           Role       @relation(fields: [roleCode], references: [code], onDelete: Cascade)
+  permission     Permission @relation(fields: [permissionCode], references: [code], onDelete: Cascade)
+
+  @@id([roleCode, permissionCode])
+  @@map("role_permissions")
+}
+
+model User {
+  id               String    @id @default(uuid()) @db.Uuid
+  email            String    @unique
+  name             String
+  phone            String?
+  passwordHash     String
+  platformRole     RoleCode  @default(CUSTOMER) // CUSTOMER, SUPPORT o SUPER_ADMIN
+  sector           String?
+  active           Boolean   @default(true)
+  emailVerifiedAt  DateTime? @db.Timestamptz
+  notifyChanges    Boolean   @default(true)
+  notifyReminder   Boolean   @default(true)
+  notifyLastMinute Boolean   @default(false)
+  createdAt        DateTime  @default(now()) @db.Timestamptz
+
+  sessions       Session[]
+  codes          VerificationCode[]
+  devices        DeviceToken[]
+  memberships    OrganizationMember[]
+  customers      Customer[]
+  notifications  Notification[]
+  reviews        Review[]
+  participations BookingParticipant[]
+  tickets        SupportTicket[]
+  support        SupportSession[]
+
+  @@map("users")
+}
+
+model Session {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  refreshHash String    @unique
+  prevHash    String?
+  userAgent   String?
+  client      String    @default("web")
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  lastUsedAt  DateTime  @default(now()) @db.Timestamptz
+  expiresAt   DateTime  @db.Timestamptz
+  revokedAt   DateTime? @db.Timestamptz
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([prevHash])
+  @@map("sessions")
+}
+
+model VerificationCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  purpose   String // VERIFY | RESET
+  codeHash  String
+  attempts  Int       @default(0)
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  expiresAt DateTime  @db.Timestamptz
+  usedAt    DateTime? @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("verification_codes")
+}
+
+model DeviceToken {
+  token     String   @id
+  userId    String   @db.Uuid
+  platform  String
+  updatedAt DateTime @updatedAt @db.Timestamptz
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
+}
+
+model OrganizationMember {
+  id        String           @id @default(uuid()) @db.Uuid
+  orgId     String           @db.Uuid
+  userId    String?          @db.Uuid
+  email     String
+  name      String?
+  role      RoleCode
+  status    String           @default("INVITED") // INVITED | ACTIVE | DISABLED
+  createdAt DateTime         @default(now()) @db.Timestamptz
+  org       Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user      User?            @relation(fields: [userId], references: [id])
+  access    FacilityAccess[]
+
+  @@unique([orgId, email])
+  @@index([userId])
+  @@map("organization_members")
+}
+
+model FacilityAccess {
+  memberId   String             @db.Uuid
+  facilityId String             @db.Uuid
+  member     OrganizationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  facility   Facility           @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@id([memberId, facilityId])
+  @@map("facility_access")
+}
+
+// ───────────── Organización y oferta ─────────────
+
+enum CollectMode {
+  PLATFORM
+  DIRECT
+}
+
+enum CancelPolicy {
+  FLEXIBLE
+  MODERATE
+  STRICT
+}
+
+model Organization {
+  id                    String       @id @default(uuid()) @db.Uuid
+  name                  String
+  ruc                   String?
+  phone                 String?
+  suspendedAt           DateTime?    @db.Timestamptz
+  intakeChannels        String[]
+  onboardingStep        Int          @default(1) // 1..5; 6 = terminado
+  collectMode           CollectMode  @default(PLATFORM)
+  autoConfirm           Boolean      @default(true)
+  depositPercent        Int          @default(50)
+  maxAdvanceDays        Int          @default(30)
+  cancelPolicy          CancelPolicy @default(MODERATE)
+  notifyNewBooking      Boolean      @default(true)
+  notifyCancellation    Boolean      @default(true)
+  notifyTransfer        Boolean      @default(true)
+  notifyDailySummary    Boolean      @default(false)
+  createdAt             DateTime     @default(now()) @db.Timestamptz
+
+  members         OrganizationMember[]
+  facilities      Facility[]
+  customers       Customer[]
+  bookings        Booking[]
+  commissionRules CommissionRule[]
+  commissions     Commission[]
+  payouts         Payout[]
+  subscription    Subscription?
+  payoutAccount   OrganizationPaymentAccount?
+  supportSessions SupportSession[]
+
+  @@map("organizations")
+}
+
+model Sector {
+  name String
+  city String
+  lat  Float
+  lng  Float
+  sort Int    @default(0)
+
+  @@id([city, name])
+  @@map("sectors")
+}
+
+model Sport {
+  id         String          @id // identificador estable: futbol, padel...
+  name       String
+  subtitle   String
+  icon       String
+  active     Boolean         @default(false)
+  sort       Int             @default(0)
+  types      SpaceType[]
+  attributes AttributeDef[]
+  facilities FacilitySport[]
+
+  @@map("sports")
+}
+
+model SpaceType {
+  id      String          @id @default(uuid()) @db.Uuid
+  sportId String
+  name    String
+  players Int
+  active  Boolean         @default(true)
+  sort    Int             @default(0)
+  sport   Sport           @relation(fields: [sportId], references: [id])
+  spaces  BookableSpace[]
+
+  @@unique([sportId, name])
+  @@map("space_types")
+}
+
+model AttributeDef {
+  id         String           @id @default(uuid()) @db.Uuid
+  sportId    String
+  key        String
+  name       String
+  dataType   String // BOOL | NUMBER | OPTION
+  options    String[]
+  unit       String?
+  required   Boolean          @default(false)
+  filterable Boolean          @default(false)
+  sort       Int              @default(0)
+  sport      Sport            @relation(fields: [sportId], references: [id])
+  values     SpaceAttribute[]
+
+  @@unique([sportId, key])
+  @@map("attribute_defs")
+}
+
+enum FacilityStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+}
+
+model Facility {
+  id          String         @id @default(uuid()) @db.Uuid
+  orgId       String         @db.Uuid
+  name        String
+  slug        String         @unique
+  description String         @default("")
+  address     String
+  reference   String? // «junto al Banco Pichincha»
+  sector      String
+  city        String         @default("Guayaquil")
+  lat         Float
+  lng         Float
+  phone       String?
+  timezone    String         @default("America/Guayaquil")
+  status      FacilityStatus @default(DRAFT)
+  searchable  Boolean        @default(true)
+  amenities   String[]
+  createdAt   DateTime       @default(now()) @db.Timestamptz
+
+  org          Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  sports       FacilitySport[]
+  spaces       BookableSpace[]
+  images       SpaceImage[]
+  hours        OperatingHour[]
+  specialHours SpecialHour[]
+  priceRules   PriceRule[]
+  blockouts    Blockout[]
+  bookings     Booking[]
+  reviews      Review[]
+  access       FacilityAccess[]
+
+  @@index([orgId])
+  @@index([lat, lng])
+  @@map("facilities")
+}
+
+model FacilitySport {
+  facilityId String   @db.Uuid
+  sportId    String
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  sport      Sport    @relation(fields: [sportId], references: [id])
+
+  @@id([facilityId, sportId])
+  @@map("facility_sports")
+}
+
+model BookableSpace {
+  id          String           @id @default(uuid()) @db.Uuid
+  facilityId  String           @db.Uuid
+  spaceTypeId String           @db.Uuid
+  name        String
+  active      Boolean          @default(true)
+  archived    Boolean          @default(false)
+  sort        Int              @default(0)
+  maxPlayers  Int
+  durations   Int[]            @default([60, 90, 120]) // sin uso: el mínimo es 1 hora para todas
+  basePrice   Decimal          @db.Decimal(10, 2)
+  facility    Facility         @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  type        SpaceType        @relation(fields: [spaceTypeId], references: [id])
+  attributes  SpaceAttribute[]
+  images      SpaceImage[]
+  priceRules  PriceRuleSpace[]
+  occupancies SpaceOccupancy[]
+  items       BookingItem[]
+  hours       OperatingHour[]
+
+  @@index([facilityId])
+  @@map("bookable_spaces")
+}
+
+/// Atributos tipados por deporte; evita columnas fijas y evita un JSON genérico.
+model SpaceAttribute {
+  spaceId     String        @db.Uuid
+  attributeId String        @db.Uuid
+  boolValue   Boolean?
+  numberValue Decimal?      @db.Decimal(10, 2)
+  textValue   String?
+  space       BookableSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  attribute   AttributeDef  @relation(fields: [attributeId], references: [id])
+
+  @@id([spaceId, attributeId])
+  @@map("space_attributes")
+}
+
+model SpaceImage {
+  id         String         @id @default(uuid()) @db.Uuid
+  facilityId String         @db.Uuid
+  spaceId    String?        @db.Uuid
+  url        String
+  sort       Int            @default(0)
+  facility   Facility       @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  space      BookableSpace? @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId])
+  @@map("space_images")
+}
+
+// ───────────── Disponibilidad y precios ─────────────
+
+/// spaceId nulo = horario general de la instalación; con spaceId lo reemplaza.
+model OperatingHour {
+  id         String         @id @default(uuid()) @db.Uuid
+  facilityId String         @db.Uuid
+  spaceId    String?        @db.Uuid
+  weekday    Int // 1 lunes … 7 domingo (ISO)
+  open       Boolean        @default(true)
+  openMin    Int
+  closeMin   Int
+  facility   Facility       @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  space      BookableSpace? @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, weekday])
+  @@map("operating_hours")
+}
+
+model SpecialHour {
+  id         String   @id @default(uuid()) @db.Uuid
+  facilityId String   @db.Uuid
+  date       String // YYYY-MM-DD en la zona de la instalación
+  name       String
+  closed     Boolean  @default(false)
+  openMin    Int?
+  closeMin   Int?
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@unique([facilityId, date])
+  @@map("special_hours")
+}
+
+model PriceRule {
+  id         String           @id @default(uuid()) @db.Uuid
+  facilityId String           @db.Uuid
+  name       String
+  weekdays   Int[]
+  startMin   Int
+  endMin     Int
+  price      Decimal          @db.Decimal(10, 2)
+  sort       Int              @default(0) // menor = gana
+  standard   Boolean          @default(false) // tarifa estándar: noche o fin de semana
+  facility   Facility         @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  spaces     PriceRuleSpace[]
+
+  @@index([facilityId])
+  @@map("price_rules")
+}
+
+model PriceRuleSpace {
+  ruleId  String        @db.Uuid
+  spaceId String        @db.Uuid
+  rule    PriceRule     @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  space   BookableSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+
+  @@id([ruleId, spaceId])
+  @@map("price_rule_spaces")
+}
+
+model Blockout {
+  id         String           @id @default(uuid()) @db.Uuid
+  facilityId String           @db.Uuid
+  reason     String
+  startAt    DateTime         @db.Timestamptz
+  endAt      DateTime         @db.Timestamptz // fin de la primera ocurrencia
+  weekdays   Int[] // vacío = una sola vez
+  untilDate  String?
+  allSpaces  Boolean          @default(false)
+  createdBy  String?          @db.Uuid
+  createdAt  DateTime         @default(now()) @db.Timestamptz
+  facility   Facility         @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  occupancies SpaceOccupancy[]
+
+  @@index([facilityId])
+  @@map("blockouts")
+}
+
+/// Fuente única de verdad del calendario. Reservas y bloqueos escriben aquí y
+/// una restricción GiST de exclusión (ver migración) impide cualquier solape.
+model SpaceOccupancy {
+  id            String        @id @default(uuid()) @db.Uuid
+  spaceId       String        @db.Uuid
+  startAt       DateTime      @db.Timestamptz
+  endAt         DateTime      @db.Timestamptz
+  bookingItemId String?       @unique @db.Uuid
+  blockoutId    String?       @db.Uuid
+  space         BookableSpace @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  bookingItem   BookingItem?  @relation(fields: [bookingItemId], references: [id], onDelete: Cascade)
+  blockout      Blockout?     @relation(fields: [blockoutId], references: [id], onDelete: Cascade)
+
+  @@index([spaceId, startAt])
+  @@index([startAt])
+  @@map("space_occupancies")
+}
+
+// ───────────── Clientes y reservas ─────────────
+
+model Customer {
+  id        String       @id @default(uuid()) @db.Uuid
+  orgId     String       @db.Uuid
+  userId    String?      @db.Uuid
+  name      String
+  phone     String?
+  email     String?
+  notes     String?
+  linkedAt  DateTime?    @db.Timestamptz
+  createdAt DateTime     @default(now()) @db.Timestamptz
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user      User?        @relation(fields: [userId], references: [id])
+  bookings  Booking[]
+
+  @@index([orgId, phone])
+  @@index([userId])
+  @@map("customers")
+}
+
+enum Channel {
+  WEB
+  MOBILE
+  WHATSAPP
+  PHONE
+  WALK_IN
+  ADMIN
+  OTHER
+}
+
+enum BookingStatus {
+  HOLD
+  PENDING
+  CONFIRMED
+  IN_PLAY
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+  EXPIRED
+}
+
+model Booking {
+  id              String        @id @default(uuid()) @db.Uuid
+  number          Int           @unique @default(autoincrement())
+  shareToken      String        @unique @default(uuid())
+  orgId           String        @db.Uuid
+  facilityId      String        @db.Uuid
+  customerId      String?       @db.Uuid
+  createdById     String?       @db.Uuid
+  channel         Channel
+  status          BookingStatus
+  startAt         DateTime      @db.Timestamptz
+  endAt           DateTime      @db.Timestamptz
+  total           Decimal       @db.Decimal(10, 2)
+  paid            Decimal       @default(0) @db.Decimal(10, 2) // neto de devoluciones
+  depositPercent  Int
+  cancelPolicy    CancelPolicy
+  freeCancelUntil DateTime      @db.Timestamptz
+  holdExpiresAt   DateTime?     @db.Timestamptz
+  message         String?
+  cancelReason    String?
+  cancelledAt     DateTime?     @db.Timestamptz
+  arrivedAt       DateTime?     @db.Timestamptz
+  reminderSentAt  DateTime?     @db.Timestamptz
+  createdAt       DateTime      @default(now()) @db.Timestamptz
+
+  org          Organization         @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  facility     Facility             @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  customer     Customer?            @relation(fields: [customerId], references: [id])
+  items        BookingItem[]
+  events       BookingEvent[]
+  participants BookingParticipant[]
+  payments     Payment[]
+  refunds      Refund[]
+  commission   Commission?
+  review       Review?
+
+  @@index([facilityId, startAt])
+  @@index([orgId, startAt])
+  @@index([customerId])
+  @@index([status, startAt])
+  @@map("bookings")
+}
+
+/// Una reserva puede incluir varias canchas con el mismo horario.
+model BookingItem {
+  id        String          @id @default(uuid()) @db.Uuid
+  bookingId String          @db.Uuid
+  spaceId   String          @db.Uuid
+  price     Decimal         @db.Decimal(10, 2)
+  breakdown Json // snapshot del precio: [{minutes, rate, label}]
+  booking   Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  space     BookableSpace   @relation(fields: [spaceId], references: [id])
+  occupancy SpaceOccupancy?
+
+  @@index([bookingId])
+  @@index([spaceId])
+  @@map("booking_items")
+}
+
+model BookingEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  bookingId String   @db.Uuid
+  type      String
+  title     String
+  detail    String?
+  createdAt DateTime @default(now()) @db.Timestamptz
+  booking   Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([bookingId])
+  @@map("booking_events")
+}
+
+model BookingParticipant {
+  bookingId String  @db.Uuid
+  userId    String  @db.Uuid
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([bookingId, userId])
+  @@map("booking_participants")
+}
+
+// ───────────── Finanzas ─────────────
+
+enum PaymentMethod {
+  CARD
+  TRANSFER
+  CASH
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING_VALIDATION
+  PAID
+  REJECTED
+}
+
+model Payment {
+  id          String        @id @default(uuid()) @db.Uuid
+  bookingId   String        @db.Uuid
+  amount      Decimal       @db.Decimal(10, 2)
+  method      PaymentMethod
+  status      PaymentStatus
+  collectedBy CollectMode // quién recibió el dinero
+  cardLast4   String?
+  providerRef String?       @unique
+  note        String?
+  createdById String?       @db.Uuid
+  createdAt   DateTime      @default(now()) @db.Timestamptz
+  booking     Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  refunds     Refund[]
+  payoutItem  PayoutItem?
+
+  @@index([bookingId])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model Refund {
+  id          String      @id @default(uuid()) @db.Uuid
+  bookingId   String      @db.Uuid
+  paymentId   String      @db.Uuid
+  amount      Decimal     @db.Decimal(10, 2)
+  reason      String
+  providerRef String?
+  createdById String?     @db.Uuid
+  createdAt   DateTime    @default(now()) @db.Timestamptz
+  booking     Booking     @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  payment     Payment     @relation(fields: [paymentId], references: [id])
+  payoutItem  PayoutItem?
+
+  @@index([bookingId])
+  @@map("refunds")
+}
+
+model OrganizationPaymentAccount {
+  orgId  String       @id @db.Uuid
+  bank   String
+  last4  String
+  holder String
+  type   String // corriente | ahorros
+  org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@map("organization_payment_accounts")
+}
+
+model CommissionRule {
+  id        String       @id @default(uuid()) @db.Uuid
+  orgId     String       @db.Uuid
+  percent   Decimal      @db.Decimal(5, 2)
+  validFrom DateTime     @db.Timestamptz
+  validTo   DateTime?    @db.Timestamptz // exclusivo
+  priority  Int          @default(0)
+  active    Boolean      @default(true)
+  reason    String       @default("")
+  createdAt DateTime     @default(now()) @db.Timestamptz
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([orgId, validFrom])
+  @@map("commission_rules")
+}
+
+enum CommissionStatus {
+  PENDING
+  SETTLED
+  CANCELLED
+}
+
+/// Snapshot de la comisión: no se reescribe cuando cambian las reglas.
+model Commission {
+  id         String           @id @default(uuid()) @db.Uuid
+  bookingId  String           @unique @db.Uuid
+  orgId      String           @db.Uuid
+  ruleId     String?          @db.Uuid
+  base       Decimal          @db.Decimal(10, 2)
+  percent    Decimal          @db.Decimal(5, 2)
+  amount     Decimal          @db.Decimal(10, 2)
+  status     CommissionStatus @default(PENDING)
+  createdAt  DateTime         @default(now()) @db.Timestamptz
+  booking    Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  org        Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  payoutItem PayoutItem?
+
+  @@index([orgId, createdAt])
+  @@map("commissions")
+}
+
+enum PayoutStatus {
+  PENDING
+  SENT
+  PAID
+}
+
+model Payout {
+  id          String       @id @default(uuid()) @db.Uuid
+  orgId       String       @db.Uuid
+  periodStart String // YYYY-MM-DD
+  periodEnd   String
+  payDate     String
+  gross       Decimal      @db.Decimal(12, 2)
+  commission  Decimal      @db.Decimal(12, 2)
+  net         Decimal      @db.Decimal(12, 2)
+  status      PayoutStatus @default(PENDING)
+  sentAt      DateTime?    @db.Timestamptz
+  paidAt      DateTime?    @db.Timestamptz
+  org         Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  items       PayoutItem[]
+
+  @@unique([orgId, periodStart])
+  @@map("payouts")
+}
+
+model PayoutItem {
+  id           String      @id @default(uuid()) @db.Uuid
+  payoutId     String      @db.Uuid
+  paymentId    String?     @unique @db.Uuid
+  refundId     String?     @unique @db.Uuid
+  commissionId String?     @unique @db.Uuid
+  amount       Decimal     @db.Decimal(10, 2) // con signo
+  payout       Payout      @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  payment      Payment?    @relation(fields: [paymentId], references: [id])
+  refund       Refund?     @relation(fields: [refundId], references: [id])
+  commission   Commission? @relation(fields: [commissionId], references: [id])
+
+  @@index([payoutId])
+  @@map("payout_items")
+}
+
+model PaymentWebhookEvent {
+  id          String    @id // identificador del proveedor: garantiza idempotencia
+  provider    String
+  payload     Json
+  receivedAt  DateTime  @default(now()) @db.Timestamptz
+  processedAt DateTime? @db.Timestamptz
+
+  @@map("payment_webhook_events")
+}
+
+// ───────────── SaaS ─────────────
+
+model Plan {
+  id            String         @id @default(uuid()) @db.Uuid
+  name          String         @unique
+  price         Decimal        @db.Decimal(10, 2)
+  maxFacilities Int? // nulo = sin límite
+  maxSpaces     Int?
+  maxMembers    Int?
+  feature       String         @default("")
+  active        Boolean        @default(true)
+  sort          Int            @default(0)
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+model Subscription {
+  id          String                @id @default(uuid()) @db.Uuid
+  orgId       String                @unique @db.Uuid
+  planId      String                @db.Uuid
+  status      SubscriptionStatus
+  startedAt   DateTime              @default(now()) @db.Timestamptz
+  renewsAt    DateTime              @db.Timestamptz
+  cancelledAt DateTime?             @db.Timestamptz
+  cardLast4   String?
+  org         Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  plan        Plan                  @relation(fields: [planId], references: [id])
+  invoices    SubscriptionInvoice[]
+
+  @@map("subscriptions")
+}
+
+model SubscriptionInvoice {
+  id             String       @id @default(uuid()) @db.Uuid
+  number         Int          @unique @default(autoincrement())
+  subscriptionId String       @db.Uuid
+  planName       String
+  amount         Decimal      @db.Decimal(10, 2)
+  status         String // PAID | OVERDUE | OPEN
+  issuedAt       DateTime     @db.Timestamptz
+  paidAt         DateTime?    @db.Timestamptz
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId])
+  @@map("subscription_invoices")
+}
+
+// ───────────── Operación transversal ─────────────
+
+model Notification {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  type      String
+  title     String
+  body      String
+  link      String?
+  readAt    DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String?  @db.Uuid
+  actorId   String?  @db.Uuid
+  category  String // PRICES | BOOKINGS | PAYMENTS | PERMISSIONS | COMMISSIONS | PLATFORM
+  icon      String
+  title     String
+  detail    String
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([createdAt])
+  @@index([category, createdAt])
+  @@map("audit_logs")
+}
+
+model Review {
+  id         String   @id @default(uuid()) @db.Uuid
+  bookingId  String?  @unique @db.Uuid
+  facilityId String   @db.Uuid
+  userId     String   @db.Uuid
+  rating     Int
+  tags       String[]
+  comment    String   @default("")
+  createdAt  DateTime @default(now()) @db.Timestamptz
+  booking    Booking? @relation(fields: [bookingId], references: [id])
+  facility   Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id])
+
+  @@index([facilityId])
+  @@map("reviews")
+}
+
+model OutboxEvent {
+  id          String    @id @default(uuid()) @db.Uuid
+  type        String // EMAIL | PUSH
+  payload     Json
+  attempts    Int       @default(0)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  processedAt DateTime? @db.Timestamptz
+
+  @@index([processedAt, createdAt])
+  @@map("outbox_events")
+}
+
+model SupportSession {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String       @db.Uuid
+  orgId     String       @db.Uuid
+  startedAt DateTime     @default(now()) @db.Timestamptz
+  expiresAt DateTime     @db.Timestamptz
+  endedAt   DateTime?    @db.Timestamptz
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@index([userId, orgId])
+  @@map("support_sessions")
+}
+
+model SupportTicket {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  subject    String
+  message    String
+  createdAt  DateTime  @default(now()) @db.Timestamptz
+  resolvedAt DateTime? @db.Timestamptz
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("support_tickets")
+}
+
+model PlatformSetting {
+  key   String @id
+  value String
+
+  @@map("platform_settings")
+}
+
+// ───────────── Indicadores (sección 16) ─────────────
+
+/// Embudo del marketplace y conflictos de horario.
+model AnalyticsEvent {
+  id         BigInt   @id @default(autoincrement())
+  type       String // SEARCH | VIEW_FACILITY | CHECK_AVAILABILITY | SELECT_TIME | BOOKED | CONFLICT
+  visitorId  String
+  userId     String?  @db.Uuid
+  facilityId String?  @db.Uuid
+  createdAt  DateTime @default(now()) @db.Timestamptz
+
+  @@index([type, createdAt])
+  @@map("analytics_events")
+}
+
+/// Calidad del servicio por hora: volumen, errores y latencia.
+model RequestMetric {
+  hour     DateTime @id @db.Timestamptz
+  count    Int      @default(0)
+  errors   Int      @default(0)
+  totalMs  BigInt   @default(0)
+  buckets  Int[] // histograma de latencia
+  upChecks Int      @default(0) // latidos con la base disponible
+  checks   Int      @default(0)
+
+  @@map("request_metrics")
+}

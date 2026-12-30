@@ -1,0 +1,16 @@
+{
+  "name": "canchea-plataforma",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Canchea: reservas y administración de canchas sintéticas (web, API y app móvil)",
+  "scripts": {
+    "setup": "npm install --prefix api && npm install --prefix web && npm run generate --prefix api && npm run build",
+    "build": "npm run build --prefix api && npm run build --prefix web",
+    "start": "node api/scripts/dev.mjs",
+    "demo": "node api/scripts/dev.mjs --reset",
+    "test": "npm test --prefix api",
+    "app:sync": "npm run build --prefix web && cd web && npx cap sync",
+    "app:android": "cd web && npx cap open android",
+    "app:ios": "cd web && npx cap open ios"
+  }
+}
